@@ -73,7 +73,7 @@ void onClipboardWrite(const char* text) {
 
 void onOpenFolder(const char* path) {
     if (path && *path) {
-        geode::utils::file::openFolder(std::filesystem::path(path));
+        geode::utils::file::openFolder(path);
     }
 }
 
@@ -238,15 +238,11 @@ $on_mod(Loaded) {
         // into Cocos. Handle the egui overlay here, so UI input does not depend
         // on hooking CCTouchDispatcher's internal dispatch method.
         if (auto* touch = std::get_if<AndroidTouchInput>(&input)) {
-            auto const& points = touch->touches();
+            auto const& points = touch->points();
             if (!points.empty()) {
-                // Geode 5.11.2's Android input implementation currently
-                // pre-sizes this vector and then emplaces the same points,
-                // leaving a zero-initialized prefix followed by real points.
-                // Use the real second half for this SDK version.
-                auto firstActualPoint = points.size();
-                if (points.size() % 2 == 0) {
-                    firstActualPoint = points.size() / 2;
+                size_t firstActualPoint = 0;
+                if (points.size() > 1) {
+                    firstActualPoint = 1;
                 }
 
                 auto action = static_cast<uint8_t>(touch->type());
@@ -297,92 +293,3 @@ class $modify(PlayerObject) {
             return;
         }
 
-        zcblive_set_is_in_level(true);
-        zcblive_set_playlayer_time(getTime());
-
-        bool player1 = playLayer && this == playLayer->m_player1;
-        handleAction(static_cast<int>(button), player1, push, playLayer);
-    }
-
-    bool pushButton(PlayerButton button) {
-        if (zcblive_do_use_alternate_hook()) {
-            handlePushOrRelease(button, true);
-        }
-        return PlayerObject::pushButton(button);
-    }
-
-    bool releaseButton(PlayerButton button) {
-        if (zcblive_do_use_alternate_hook()) {
-            handlePushOrRelease(button, false);
-        }
-        return PlayerObject::releaseButton(button);
-    }
-};
-
-class $modify(GJBaseGameLayer) {
-    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        bool lastDied = m_playerDied;
-        m_playerDied = false;
-        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
-        m_playerDied = lastDied;
-    }
-
-    void handleButton(bool push, int button, bool player1) {
-        if (zcblive_do_use_alternate_hook()) {
-            GJBaseGameLayer::handleButton(push, button, player1);
-            return;
-        }
-        zcblive_set_is_in_level(true);
-        zcblive_set_playlayer_time(getTime());
-
-        auto playLayer = PlayLayer::get();
-        bool p1Plat = playLayer && playLayer->m_player1 && playLayer->m_player1->m_isPlatformer;
-        bool p2Plat = playLayer && playLayer->m_player2 && playLayer->m_player2->m_isPlatformer;
-        bool is_invalid = playLayer && ((button == 2 || button == 3)
-                && !(player1 && p1Plat)
-                && !(!player1 && p2Plat));
-        if (!is_invalid) {
-            handleAction(button, player1, push, playLayer);
-        }
-
-        GJBaseGameLayer::handleButton(push, button, player1);
-    }
-
-    void update(float dt) {
-        zcblive_on_update(dt);
-        GJBaseGameLayer::update(dt);
-        zcblive_set_playlayer_time(getTime());
-    }
-
-    bool init() {
-        zcblive_on_init(nullptr); // PlayLayer* could be nullptr on Geode
-        return GJBaseGameLayer::init();
-    }
-};
-
-class $modify(PlayLayer) {
-    void onQuit() {
-        zcblive_on_quit();
-        PlayLayer::onQuit();
-    }
-
-    void resetLevel() {
-        zcblive_on_reset();
-        PlayLayer::resetLevel();
-    }
-
-    void destroyPlayer(PlayerObject* player, GameObject* hit) {
-        PlayLayer::destroyPlayer(player, hit);
-        if (player && player->m_isDead) {
-            zcblive_on_death();
-        }
-    }
-};
-
-class $modify(LevelEditorLayer) {
-    bool init(GJGameLevel* level, bool something) {
-        zcblive_on_init(nullptr);
-        return LevelEditorLayer::init(level, something);
-    }
-};
-// clang-format on
