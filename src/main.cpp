@@ -293,3 +293,4 @@ class $modify(PlayerObject) {
             return;
         }
 
+        zcblive_set_is_in_level(true);
