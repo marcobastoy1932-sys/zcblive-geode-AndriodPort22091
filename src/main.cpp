@@ -8,7 +8,6 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
-#include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/System.hpp>
@@ -158,7 +157,6 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
 
             uint8_t androidAction = cocosTouchPhaseToAndroidAction(uIndex);
 
-            // Convert Cocos design points (winSize) into raw framebuffer pixels (frameSize)
             auto* director = CCDirector::sharedDirector();
             auto* view = CCEGLView::get();
             auto winSize = director ? director->getWinSize() : CCSize{1.0f, 1.0f};
@@ -201,7 +199,11 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
 
 class $modify(ZcbKeyboardDispatcher, CCKeyboardDispatcher) {
     bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
-        if (zcblive_on_key(static_cast<int32_t>(key), isKeyDown, isKeyRepeat)) {
+        int32_t mappedKey = static_cast<int32_t>(key);
+        if (key == KEY_Z) {
+            mappedKey = static_cast<int32_t>(KEY_One);
+        }
+        if (zcblive_on_key(mappedKey, isKeyDown, isKeyRepeat)) {
             return true;
         }
         return CCKeyboardDispatcher::dispatchKeyboardMSG(key, isKeyDown, isKeyRepeat, timestamp);
@@ -228,8 +230,6 @@ class $modify(ZcbIMEDispatcher, CCIMEDispatcher) {
     }
 };
 
-// Touch-friendly "ZCB" button on Main Menu and Pause Menu
-// clang-format off
 class $modify(ZcbMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
@@ -251,27 +251,6 @@ class $modify(ZcbMenuLayer, MenuLayer) {
         toggleZcbMenu();
     }
 };
-
-class $modify(ZcbPauseLayer, PauseLayer) {
-    void customSetup() {
-        PauseLayer::customSetup();
-
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        auto label = CCLabelBMFont::create("ZCB", "bigFont.fnt");
-        label->setScale(0.45f);
-        auto spr = CircleButtonSprite::create(label, CircleBaseColor::Green, CircleBaseSize::Small);
-        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ZcbPauseLayer::onZcbButton));
-        auto menu = CCMenu::create();
-        menu->setPosition({winSize.width - 30.f, winSize.height - 30.f});
-        menu->addChild(btn);
-        this->addChild(menu, 100);
-    }
-
-    void onZcbButton(CCObject*) {
-        toggleZcbMenu();
-    }
-};
-// clang-format on
 
 void onUnload() {
     zcblive_uninitialize();
@@ -301,3 +280,24 @@ $on_mod(Loaded) {
 
 inline double getTime() {
     auto playLayer = PlayLayer::get();
+    return playLayer ? playLayer->m_currentTime : 0.0;
+}
+
+void handleAction(int button, bool player1, bool push, PlayLayer* playLayer) {
+    bool twoPlayer = playLayer && playLayer->m_levelSettings &&
+                     playLayer->m_levelSettings->m_twoPlayerMode;
+    zcblive_on_action(
+        static_cast<uint8_t>(button),
+        !player1 && playLayer && (twoPlayer || zcblive_do_force_player2_sounds()),
+        push);
+}
+
+// clang-format off
+class $modify(PlayerObject) {
+    void handlePushOrRelease(PlayerButton button, bool push) {
+        auto playLayer = PlayLayer::get();
+        if (playLayer == nullptr && LevelEditorLayer::get() == nullptr) {
+            zcblive_set_is_in_level(false);
+            return;
+        }
+        if ((button == PlayerButton::Left || button == PlayerButton::Right) && !this->m_isPlatformer) {
