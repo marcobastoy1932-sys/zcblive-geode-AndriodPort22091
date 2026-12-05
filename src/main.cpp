@@ -292,12 +292,14 @@ void handleAction(int button, bool player1, bool push, PlayLayer* playLayer) {
         push);
 }
 
-// clang-format off
-class $modify(PlayerObject) {
-    void handlePushOrRelease(PlayerButton button, bool push) {
-        auto playLayer = PlayLayer::get();
-        if (playLayer == nullptr && LevelEditorLayer::get() == nullptr) {
-            zcblive_set_is_in_level(false);
-            return;
-        }
-        if ((button == PlayerButton::Left || button == PlayerButton::Right) && !this->m_isPlatformer) {
+void onPlayerPushOrRelease(PlayerObject* self, PlayerButton button, bool push) {
+    auto playLayer = PlayLayer::get();
+    if (playLayer == nullptr && LevelEditorLayer::get() == nullptr) {
+        zcblive_set_is_in_level(false);
+        return;
+    }
+    if ((button == PlayerButton::Left || button == PlayerButton::Right) && !self->m_isPlatformer) {
+        return;
+    }
+
+    zcblive_set_is_in_level(true);
