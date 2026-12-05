@@ -309,3 +309,8 @@ class $modify(PlayLayer) {
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* hit) {
+        PlayLayer::destroyPlayer(player, hit);
+        if (player && player->m_isDead) {
+            zcblive_on_death();
+        }
+    }
