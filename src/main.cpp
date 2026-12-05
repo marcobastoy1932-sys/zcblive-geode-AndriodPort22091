@@ -274,28 +274,38 @@ class $modify(PlayerObject) {
     }
 
     bool pushButton(PlayerButton button) {
-        if (zcblive_do_use_alternate_hook()) {
-            handlePushOrRelease(button, true);
-        }
+        handlePushOrRelease(button, true);
         return PlayerObject::pushButton(button);
     }
 
     bool releaseButton(PlayerButton button) {
-        if (zcblive_do_use_alternate_hook()) {
-            handlePushOrRelease(button, false);
-        }
+        handlePushOrRelease(button, false);
         return PlayerObject::releaseButton(button);
     }
 };
 
 class $modify(GJBaseGameLayer) {
-    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        bool lastDied = m_playerDied;
-        m_playerDied = false;
-        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
-        m_playerDied = lastDied;
+    void update(float dt) {
+        zcblive_on_update(dt);
+        GJBaseGameLayer::update(dt);
+        zcblive_set_playlayer_time(getTime());
     }
 
+    bool init() {
+        zcblive_on_init(nullptr);
+        return GJBaseGameLayer::init();
+    }
+};
 
-    void handleButton(bool push, int button, bool player1) {
-        if (zcblive_do_use_alternate_hook()) {
+class $modify(PlayLayer) {
+    void onQuit() {
+        zcblive_on_quit();
+        PlayLayer::onQuit();
+    }
+
+    void resetLevel() {
+        zcblive_on_reset();
+        PlayLayer::resetLevel();
+    }
+
+    void destroyPlayer(PlayerObject* player, GameObject* hit) {
