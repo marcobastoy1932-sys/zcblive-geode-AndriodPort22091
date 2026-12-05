@@ -303,6 +303,19 @@ $on_mod(Loaded) {
             }
         }
 
+                if (auto* touch = std::get_if<AndroidTouchInput>(&input)) {
+            if (auto* pl = PlayLayer::get()) {
+                auto act = static_cast<uint8_t>(touch->type());
+                if (act == 0 || act == 5) { // DOWN / POINTER_DOWN
+                    zcblive_set_is_in_level(true);
+                    zcblive_set_playlayer_time(getTime());
+                    zcblive_on_action(1, false, true);
+                } else if (act == 1 || act == 6 || act == 3) { // UP / POINTER_UP / CANCEL
+                    zcblive_on_action(1, false, false);
+                }
+            }
+        }
+
         return ListenerResult::Propagate;
     }).leak();
 
