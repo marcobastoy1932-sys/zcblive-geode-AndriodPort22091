@@ -95,7 +95,6 @@ uint8_t cocosTouchPhaseToAndroidAction(unsigned int uIndex) {
 }
 
 void toggleZcbMenu() {
-    // Sends the '1' key press + release to toggle the ZCB Live window without a keyboard
     zcblive_on_key(static_cast<int32_t>(KEY_One), true, false);
     zcblive_on_key(static_cast<int32_t>(KEY_One), false, false);
 }
@@ -285,7 +284,7 @@ $on_mod(Loaded) {
                 return ListenerResult::Stop;
             }
         }
-                if (auto* touch = std::get_if<AndroidTouchInput>(&input)) {
+        if (auto* touch = std::get_if<AndroidTouchInput>(&input)) {
             auto const& points = touch->touches();
             if (!points.empty()) {
                 size_t firstActualPoint = points.size() > 1 ? 1 : 0;
@@ -301,40 +300,3 @@ $on_mod(Loaded) {
                     return ListenerResult::Stop;
                 }
             }
-        }
-
-                if (auto* touch = std::get_if<AndroidTouchInput>(&input)) {
-            if (auto* pl = PlayLayer::get()) {
-                auto act = static_cast<uint8_t>(touch->type());
-                if (act == 0 || act == 5) { // DOWN / POINTER_DOWN
-                    zcblive_set_is_in_level(true);
-                    zcblive_set_playlayer_time(pl->m_currentTime);
-                    zcblive_on_action(1, false, true);
-                } else if (act == 1 || act == 6 || act == 3) { // UP / POINTER_UP / CANCEL
-                    zcblive_on_action(1, false, false);
-                }
-            }
-        }
-
-        return ListenerResult::Propagate;
-    }).leak();
-
-    zcblive_initialize();
-    std::atexit(onUnload);
-}
-
-inline double getTime() {
-    auto playLayer = PlayLayer::get();
-    return playLayer ? playLayer->m_currentTime : 0.0;
-}
-
-void handleAction(int button, bool player1, bool push, PlayLayer* playLayer) {
-    bool twoPlayer = playLayer && playLayer->m_levelSettings &&
-                     playLayer->m_levelSettings->m_twoPlayerMode;
-    zcblive_on_action(
-        static_cast<uint8_t>(button),
-        !player1 && playLayer && (twoPlayer || zcblive_do_force_player2_sounds()),
-        push);
-}
-
-// clang-format off
