@@ -61,19 +61,27 @@ bool g_fmodReady = false;
 std::atomic<void*> g_pendingFmodSystem{nullptr};
 
 void onOpenUrl(const char* url) {
-    if (url && *url) geode::utils::web::openLinkInBrowser(url);
+    if (url && *url) {
+        geode::utils::web::openLinkInBrowser(url);
+    }
 }
 
 void onClipboardWrite(const char* text) {
-    if (text) geode::utils::clipboard::write(text);
+    if (text) {
+        geode::utils::clipboard::write(text);
+    }
 }
 
 void onOpenFolder(const char* path) {
-    if (path && *path) geode::utils::file::openFolder(path);
+    if (path && *path) {
+        geode::utils::file::openFolder(path);
+    }
 }
 
 void onImeToggle(bool open) {
-    if (auto* view = CCEGLView::get()) view->setIMEKeyboardState(open);
+    if (auto* view = CCEGLView::get()) {
+        view->setIMEKeyboardState(open);
+    }
 }
 
 uint8_t mapTouchAction(unsigned int uIndex) {
@@ -94,10 +102,7 @@ class $modify(ZcbFMODSystem, FMOD::System) {
     FMOD_RESULT init(int maxChannels, FMOD_INITFLAGS flags, void* extraData) {
         FMOD_RESULT res = FMOD::System::init(maxChannels, flags, extraData);
         if (res == FMOD_OK) {
-            g_pendingFmodSystem.store(
-                static_cast<void*>(this),
-                std::memory_order_release
-            );
+            g_pendingFmodSystem.store(static_cast<void*>(this), std::memory_order_release);
         }
         return res;
     }
@@ -106,21 +111,20 @@ class $modify(ZcbFMODSystem, FMOD::System) {
 class $modify(ZcbDirector, CCDirector) {
     void drawScene() {
         CCDirector::drawScene();
+
         if (!g_fmodReady) {
-            void* sys = g_pendingFmodSystem.exchange(
-                nullptr,
-                std::memory_order_acq_rel
-            );
-            if (!sys) {
-                if (auto* eng = FMODAudioEngine::get()) {
-                    if (eng->m_system) {
-                        sys = static_cast<void*>(eng->m_system);
+            void* system = g_pendingFmodSystem.exchange(nullptr, std::memory_order_acq_rel);
+            if (!system) {
+                if (auto* engine = FMODAudioEngine::get()) {
+                    if (engine->m_system) {
+                        system = static_cast<void*>(engine->m_system);
                     }
                 }
             }
-            if (sys) {
+
+            if (system) {
                 g_fmodReady = true;
-                zcblive_on_fmod_ready(sys);
+                zcblive_on_fmod_ready(system);
             }
         }
     }
@@ -128,10 +132,15 @@ class $modify(ZcbDirector, CCDirector) {
 
 class $modify(ZcbEGLView, CCEGLView) {
     void swapBuffers() {
-        auto fs = this->getFrameSize();
-        uint32_t w = static_cast<uint32_t>(fs.width > 1.f ? fs.width : 1.f);
-        uint32_t h = static_cast<uint32_t>(fs.height > 1.f ? fs.height : 1.f);
-        zcblive_on_swap_buffers(w, h);
+        auto frameSize = this->getFrameSize();
+        const auto width = static_cast<uint32_t>(
+            frameSize.width > 1.0f ? frameSize.width : 1.0f
+        );
+        const auto height = static_cast<uint32_t>(
+            frameSize.height > 1.0f ? frameSize.height : 1.0f
+        );
+
+        zcblive_on_swap_buffers(width, height);
         CCEGLView::swapBuffers();
     }
 };
@@ -147,21 +156,20 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
             uint8_t act = mapTouchAction(uIndex);
             auto* dir = CCDirector::sharedDirector();
             auto* view = CCEGLView::get();
-            auto ws = dir ? dir->getWinSize() : CCSize{1.f, 1.f};
+            auto ws = dir ? dir->getWinSize() : CCSize{1.0f, 1.0f};
             auto fs = view ? view->getFrameSize() : ws;
-            float sx = ws.width > 0.f ? (fs.width / ws.width) : 1.f;
-            float sy = ws.height > 0.f ? (fs.height / ws.height) : 1.f;
+            float sx = ws.width > 0.0f ? (fs.width / ws.width) : 1.0f;
+            float sy = ws.height > 0.0f ? (fs.height / ws.height) : 1.0f;
 
             for (auto it = pTouches->begin(); it != pTouches->end(); ++it) {
                 bool consumed = false;
-                if (auto* t = typeinfo_cast<CCTouch*>(*it)) {
-                    auto loc = t->getLocationInView();
+                if (auto* touch = typeinfo_cast<CCTouch*>(*it)) {
+                    auto loc = touch->getLocationInView();
                     consumed = zcblive_on_touch(
                         act,
-                        static_cast<int32_t>(t->getID()),
+                        static_cast<int32_t>(touch->getID()),
                         loc.x * sx,
-                        loc.y * sy
-                    );
+                        loc.y * sy);
                 }
                 if (consumed) {
                     anyConsumed = true;
@@ -171,10 +179,14 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
             }
 
             if (anyConsumed) {
-                if (unconsumed.empty()) return;
-                CCSet rem;
-                for (auto* obj : unconsumed) rem.addObject(obj);
-                CCTouchDispatcher::touches(&rem, pEvent, uIndex);
+                if (unconsumed.empty()) {
+                    return;
+                }
+                CCSet remaining;
+                for (auto* obj : unconsumed) {
+                    remaining.addObject(obj);
+                }
+                CCTouchDispatcher::touches(&remaining, pEvent, uIndex);
                 return;
             }
         }
@@ -183,21 +195,15 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
 };
 
 class $modify(ZcbKeyboardDispatcher, CCKeyboardDispatcher) {
-    bool dispatchKeyboardMSG(
-        enumKeyCodes key,
-        bool isKeyDown,
-        bool isKeyRepeat,
-        double timestamp
-    ) {
+    bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
         int32_t k = static_cast<int32_t>(key);
-        if (key == KEY_Z) k = static_cast<int32_t>(KEY_One);
-        if (zcblive_on_key(k, isKeyDown, isKeyRepeat)) return true;
-        return CCKeyboardDispatcher::dispatchKeyboardMSG(
-            key,
-            isKeyDown,
-            isKeyRepeat,
-            timestamp
-        );
+        if (key == KEY_Z) {
+            k = static_cast<int32_t>(KEY_One);
+        }
+        if (zcblive_on_key(k, isKeyDown, isKeyRepeat)) {
+            return true;
+        }
+        return CCKeyboardDispatcher::dispatchKeyboardMSG(key, isKeyDown, isKeyRepeat, timestamp);
     }
 };
 
@@ -205,7 +211,9 @@ class $modify(ZcbIMEDispatcher, CCIMEDispatcher) {
     void dispatchInsertText(const char* text, int len, enumKeyCodes key) {
         if (text && len > 0) {
             std::string utf8(text, static_cast<size_t>(len));
-            if (zcblive_on_text(utf8.c_str())) return;
+            if (zcblive_on_text(utf8.c_str())) {
+                return;
+            }
         }
         CCIMEDispatcher::dispatchInsertText(text, len, key);
     }
@@ -222,23 +230,17 @@ class $modify(ZcbIMEDispatcher, CCIMEDispatcher) {
 class $modify(ZcbMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
-        auto ws = CCDirector::sharedDirector()->getWinSize();
-        auto lbl = CCLabelBMFont::create("ZCB", "bigFont.fnt");
-        lbl->setScale(0.45f);
-        auto spr = CircleButtonSprite::create(
-            lbl,
-            CircleBaseColor::Green,
-            CircleBaseSize::Small
-        );
-        auto btn = CCMenuItemSpriteExtra::create(
-            spr,
-            this,
-            menu_selector(ZcbMenuLayer::onZcbButton)
-        );
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        auto label = CCLabelBMFont::create("ZCB", "bigFont.fnt");
+        label->setScale(0.45f);
+        auto spr = CircleButtonSprite::create(label, CircleBaseColor::Green, CircleBaseSize::Small);
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ZcbMenuLayer::onZcbButton));
         auto menu = CCMenu::create();
-        menu->setPosition({ws.width - 30.f, ws.height - 30.f});
+        menu->setPosition({winSize.width - 30.f, winSize.height - 30.f});
         menu->addChild(btn);
         this->addChild(menu, 100);
+
         return true;
     }
 
@@ -260,59 +262,50 @@ $on_mod(Loaded) {
     zcblive_set_open_folder_cb(onOpenFolder);
     zcblive_set_ime_cb(onImeToggle);
 
-    AndroidRichInputEvent().listen(
-        [](int64_t, int, int, AndroidRichInput const& input) {
-            if (auto* s = std::get_if<AndroidScrollInput>(&input)) {
-                if (zcblive_on_scroll(s->scrollX(), s->scrollY())) {
-                    return ListenerResult::Stop;
-                }
+    AndroidRichInputEvent().listen([](int64_t, int, int, AndroidRichInput const& input) {
+        if (auto* scroll = std::get_if<AndroidScrollInput>(&input)) {
+            if (zcblive_on_scroll(scroll->scrollX(), scroll->scrollY())) {
+                return ListenerResult::Stop;
             }
-            return ListenerResult::Propagate;
         }
-    ).leak();
+        return ListenerResult::Propagate;
+    }).leak();
 
     zcblive_initialize();
     std::atexit(onUnload);
 }
 
 inline double getTime() {
-    auto pl = PlayLayer::get();
-    return pl ? pl->m_currentTime : 0.0;
+    auto playLayer = PlayLayer::get();
+    return playLayer ? playLayer->m_currentTime : 0.0;
 }
 
-void triggerPlayerButton(PlayerObject* self, PlayerButton button, bool push) {
-    auto pl = PlayLayer::get();
-    if (!pl && !LevelEditorLayer::get()) return;
-    bool isLR = (button == PlayerButton::Left || button == PlayerButton::Right);
-    if (isLR && !self->m_isPlatformer) return;
-
-    zcblive_set_is_in_level(true);
-    zcblive_set_playlayer_time(getTime());
-
-    bool player1 = pl && (self == pl->m_player1);
-    bool twoP = pl && pl->m_levelSettings && pl->m_levelSettings->m_twoPlayerMode;
-    bool p2 = !player1 && pl && (twoP || zcblive_do_force_player2_sounds());
-    zcblive_on_action(static_cast<uint8_t>(button), p2, push);
+void handleAction(int button, bool player1, bool push, PlayLayer* playLayer) {
+    bool twoPlayer = playLayer && playLayer->m_levelSettings &&
+                     playLayer->m_levelSettings->m_twoPlayerMode;
+    zcblive_on_action(
+        static_cast<uint8_t>(button),
+        !player1 && playLayer && (twoPlayer || zcblive_do_force_player2_sounds()),
+        push);
 }
 
-// clang-format off
+// clang-format on
 class $modify(PlayerObject) {
-    bool pushButton(PlayerButton button) {
-        triggerPlayerButton(this, button, true);
-        return PlayerObject::pushButton(button);
-    }
+    void handlePushOrRelease(PlayerButton button, bool push) {
+        auto playLayer = PlayLayer::get();
+        if (playLayer == nullptr && LevelEditorLayer::get() == nullptr) {
+            zcblive_set_is_in_level(false);
+            return;
+        }
+        if ((button == PlayerButton::Left || button == PlayerButton::Right) && !this->m_isPlatformer) {
+            return;
+        }
 
-    bool releaseButton(PlayerButton button) {
-        triggerPlayerButton(this, button, false);
-        return PlayerObject::releaseButton(button);
-    }
-};
-
-class $modify(GJBaseGameLayer) {
-    void update(float dt) {
-        zcblive_on_update(dt);
-        GJBaseGameLayer::update(dt);
+        zcblive_set_is_in_level(true);
         zcblive_set_playlayer_time(getTime());
+
+        bool player1 = playLayer && this == playLayer->m_player1;
+        ::handleAction(static_cast<int>(button), player1, push, playLayer);
     }
 
-    bool init() {
+    bool pushButton(PlayerButton button) {
