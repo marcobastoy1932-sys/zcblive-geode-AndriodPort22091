@@ -81,6 +81,15 @@ void onImeToggle(bool open) {
         view->setIMEKeyboardState(open);
     }
 }
+
+uint8_t cocosTouchPhaseToAndroidAction(unsigned int uIndex) {
+    switch (uIndex) {
+        case 0: return 0; // CCTOUCHBEGAN -> ACTION_DOWN
+        case 1: return 2; // CCTOUCHMOVED -> ACTION_MOVE
+        case 2: return 1; // CCTOUCHENDED -> ACTION_UP
+        default: return 3; // CCTOUCHCANCELLED -> ACTION_CANCEL
+    }
+}
 } // namespace
 
 // clang-format off
@@ -139,15 +148,23 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
             std::vector<CCObject*> unconsumed;
             unconsumed.reserve(static_cast<size_t>(pTouches->count()));
 
+            uint8_t androidAction = cocosTouchPhaseToAndroidAction(uIndex);
+            auto* view = CCEGLView::get();
+            float scaleX = view ? view->getScaleX() : 1.0f;
+            float scaleY = view ? view->getScaleY() : 1.0f;
+            auto rect = view ? view->getViewPortRect() : CCRectZero;
+
             for (auto it = pTouches->begin(); it != pTouches->end(); ++it) {
                 bool consumed = false;
                 if (auto* touch = typeinfo_cast<CCTouch*>(*it)) {
                     auto loc = touch->getLocationInView();
+                    float px = loc.x * scaleX + rect.origin.x;
+                    float py = loc.y * scaleY + rect.origin.y;
                     consumed = zcblive_on_touch(
-                        static_cast<uint8_t>(uIndex),
+                        androidAction,
                         static_cast<int32_t>(touch->getID()),
-                        loc.x,
-                        loc.y);
+                        px,
+                        py);
                 }
                 if (consumed) {
                     anyConsumed = true;
@@ -300,6 +317,3 @@ class $modify(LevelEditorLayer) {
     bool init(GJGameLevel* level, bool something) {
         zcblive_on_init(nullptr);
         return LevelEditorLayer::init(level, something);
-    }
-};
-// clang-format on
