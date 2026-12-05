@@ -280,7 +280,16 @@ inline double getTime() {
     return pl ? pl->m_currentTime : 0.0;
 }
 
-void handleAction(int button, bool player1, bool push, PlayLayer* pl) {
+void triggerPlayerButton(PlayerObject* self, PlayerButton button, bool push) {
+    auto pl = PlayLayer::get();
+    if (!pl && !LevelEditorLayer::get()) return;
+    bool isLR = (button == PlayerButton::Left || button == PlayerButton::Right);
+    if (isLR && !self->m_isPlatformer) return;
+
+    zcblive_set_is_in_level(true);
+    zcblive_set_playlayer_time(getTime());
+
+    bool player1 = pl && (self == pl->m_player1);
     bool twoP = pl && pl->m_levelSettings && pl->m_levelSettings->m_twoPlayerMode;
     bool p2 = !player1 && pl && (twoP || zcblive_do_force_player2_sounds());
     zcblive_on_action(static_cast<uint8_t>(button), p2, push);
@@ -289,21 +298,21 @@ void handleAction(int button, bool player1, bool push, PlayLayer* pl) {
 // clang-format off
 class $modify(PlayerObject) {
     bool pushButton(PlayerButton button) {
-        auto pl = PlayLayer::get();
-        if (pl || LevelEditorLayer::get()) {
-            bool isLR = button == PlayerButton::Left || button == PlayerButton::Right;
-            if (!isLR || this->m_isPlatformer) {
-                zcblive_set_is_in_level(true);
-                zcblive_set_playlayer_time(getTime());
-                bool p1 = pl && this == pl->m_player1;
-                ::handleAction(static_cast<int>(button), p1, true, pl);
-            }
-        }
+        triggerPlayerButton(this, button, true);
         return PlayerObject::pushButton(button);
     }
 
     bool releaseButton(PlayerButton button) {
-        auto pl = PlayLayer::get();
-        if (pl || LevelEditorLayer::get()) {
-            bool isLR = button == PlayerButton::Left || button == PlayerButton::Right;
-            if (!isLR || this->m_isPlatformer) {
+        triggerPlayerButton(this, button, false);
+        return PlayerObject::releaseButton(button);
+    }
+};
+
+class $modify(GJBaseGameLayer) {
+    void update(float dt) {
+        zcblive_on_update(dt);
+        GJBaseGameLayer::update(dt);
+        zcblive_set_playlayer_time(getTime());
+    }
+
+    bool init() {
