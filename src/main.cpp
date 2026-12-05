@@ -296,5 +296,6 @@ class $modify(GJBaseGameLayer) {
         m_playerDied = lastDied;
     }
 
+
     void handleButton(bool push, int button, bool player1) {
         if (zcblive_do_use_alternate_hook()) {
