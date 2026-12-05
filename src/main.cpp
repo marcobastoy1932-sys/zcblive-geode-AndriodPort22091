@@ -95,7 +95,6 @@ uint8_t cocosTouchPhaseToAndroidAction(unsigned int uIndex) {
 }
 
 void toggleZcbMenu() {
-    // Sends the '1' key press + release to toggle the ZCB Live window without a keyboard
     zcblive_on_key(static_cast<int32_t>(KEY_One), true, false);
     zcblive_on_key(static_cast<int32_t>(KEY_One), false, false);
 }
@@ -159,6 +158,14 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
 
             uint8_t androidAction = cocosTouchPhaseToAndroidAction(uIndex);
 
+            // Convert Cocos design points (winSize) into raw framebuffer pixels (frameSize)
+            auto* director = CCDirector::sharedDirector();
+            auto* view = CCEGLView::get();
+            auto winSize = director ? director->getWinSize() : CCSize{1.0f, 1.0f};
+            auto frameSize = view ? view->getFrameSize() : winSize;
+            float scaleX = winSize.width > 0.0f ? (frameSize.width / winSize.width) : 1.0f;
+            float scaleY = winSize.height > 0.0f ? (frameSize.height / winSize.height) : 1.0f;
+
             for (auto it = pTouches->begin(); it != pTouches->end(); ++it) {
                 bool consumed = false;
                 if (auto* touch = typeinfo_cast<CCTouch*>(*it)) {
@@ -166,8 +173,8 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
                     consumed = zcblive_on_touch(
                         androidAction,
                         static_cast<int32_t>(touch->getID()),
-                        loc.x,
-                        loc.y);
+                        loc.x * scaleX,
+                        loc.y * scaleY);
                 }
                 if (consumed) {
                     anyConsumed = true;
@@ -221,7 +228,7 @@ class $modify(ZcbIMEDispatcher, CCIMEDispatcher) {
     }
 };
 
-// Adds a touch-friendly "ZCB" button to the main menu and pause menu
+// Touch-friendly "ZCB" button on Main Menu and Pause Menu
 // clang-format off
 class $modify(ZcbMenuLayer, MenuLayer) {
     bool init() {
@@ -294,16 +301,3 @@ $on_mod(Loaded) {
 
 inline double getTime() {
     auto playLayer = PlayLayer::get();
-    return playLayer ? playLayer->m_currentTime : 0.0;
-}
-
-void handleAction(int button, bool player1, bool push, PlayLayer* playLayer) {
-    bool twoPlayer = playLayer && playLayer->m_levelSettings &&
-                     playLayer->m_levelSettings->m_twoPlayerMode;
-    zcblive_on_action(
-        static_cast<uint8_t>(button),
-        !player1 && playLayer && (twoPlayer || zcblive_do_force_player2_sounds()),
-        push);
-}
-
-// clang-format off
