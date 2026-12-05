@@ -233,33 +233,6 @@ $on_mod(Loaded) {
                 return ListenerResult::Stop;
             }
         }
-
-        // AndroidRichInputEvent is sent before Geode forwards the MotionEvent
-        // into Cocos. Handle the egui overlay here, so UI input does not depend
-        // on hooking CCTouchDispatcher's internal dispatch method.
-        if (auto* touch = std::get_if<AndroidTouchInput>(&input)) {
-            auto const& points = touch->points();
-            if (!points.empty()) {
-                size_t firstActualPoint = 0;
-                if (points.size() > 1) {
-                    firstActualPoint = 1;
-                }
-
-                auto action = static_cast<uint8_t>(touch->type());
-                bool consumed = false;
-                for (auto i = firstActualPoint; i < points.size(); ++i) {
-                    auto const& point = points[i];
-                    if (zcblive_on_touch(action, point.id, point.x, point.y)) {
-                        consumed = true;
-                    }
-                }
-
-                if (consumed) {
-                    return ListenerResult::Stop;
-                }
-            }
-        }
-
         return ListenerResult::Propagate;
     }).leak();
 
@@ -294,3 +267,34 @@ class $modify(PlayerObject) {
         }
 
         zcblive_set_is_in_level(true);
+        zcblive_set_playlayer_time(getTime());
+
+        bool player1 = playLayer && this == playLayer->m_player1;
+        ::handleAction(static_cast<int>(button), player1, push, playLayer);
+    }
+
+    bool pushButton(PlayerButton button) {
+        if (zcblive_do_use_alternate_hook()) {
+            handlePushOrRelease(button, true);
+        }
+        return PlayerObject::pushButton(button);
+    }
+
+    bool releaseButton(PlayerButton button) {
+        if (zcblive_do_use_alternate_hook()) {
+            handlePushOrRelease(button, false);
+        }
+        return PlayerObject::releaseButton(button);
+    }
+};
+
+class $modify(GJBaseGameLayer) {
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        bool lastDied = m_playerDied;
+        m_playerDied = false;
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        m_playerDied = lastDied;
+    }
+
+    void handleButton(bool push, int button, bool player1) {
+        if (zcblive_do_use_alternate_hook()) {
