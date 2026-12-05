@@ -307,9 +307,6 @@ class $modify(PlayLayer) {
         zcblive_on_reset();
         PlayLayer::resetLevel();
     }
+};
 
-    void destroyPlayer(PlayerObject* player, GameObject* hit) {
-        PlayLayer::destroyPlayer(player, hit);
-        if (player && player->m_isDead) {
-            zcblive_on_death();
-        }
+class $modify(LevelEditorLayer) {
