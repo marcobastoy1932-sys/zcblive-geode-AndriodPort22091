@@ -313,4 +313,3 @@ class $modify(PlayLayer) {
         if (player && player->m_isDead) {
             zcblive_on_death();
         }
-    }
