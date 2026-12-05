@@ -7,11 +7,9 @@
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
-#include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/System.hpp>
-#include <Geode/ui/BasedButtonSprite.hpp>
 #include <Geode/utils/AndroidEvent.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/general.hpp>
@@ -25,6 +23,7 @@
 
 using namespace geode::prelude;
 
+// Rust library FFI (libzcblive.a statically linked into the mod binary)
 extern "C" {
 typedef void (*ZcbStrCallback)(const char*);
 typedef void (*ZcbBoolCallback)(bool);
@@ -83,20 +82,11 @@ void onImeToggle(bool open) {
         view->setIMEKeyboardState(open);
     }
 }
-
-uint8_t mapTouchAction(unsigned int uIndex) {
-    if (uIndex == 0) return 0;
-    if (uIndex == 1) return 2;
-    if (uIndex == 2) return 1;
-    return 3;
-}
-
-void toggleZcbMenu() {
-    zcblive_on_key(static_cast<int32_t>(KEY_One), true, false);
-    zcblive_on_key(static_cast<int32_t>(KEY_One), false, false);
-}
 } // namespace
 
+// Capture Geometry Dash's FMOD system, but do not touch Rust's global BOT
+// from the thread that initializes FMOD. Publish the pointer atomically and
+// attach to it from CCDirector::drawScene on the game/render thread.
 // clang-format off
 class $modify(ZcbFMODSystem, FMOD::System) {
     FMOD_RESULT init(int maxChannels, FMOD_INITFLAGS flags, void* extraData) {
@@ -130,6 +120,9 @@ class $modify(ZcbDirector, CCDirector) {
     }
 };
 
+// Android's CCEGLView::swapBuffers() is intentionally empty because
+// GLSurfaceView presents after the native draw callback returns. Cocos still
+// calls this at the end of CCDirector::drawScene(), while EGL is current.
 class $modify(ZcbEGLView, CCEGLView) {
     void swapBuffers() {
         auto frameSize = this->getFrameSize();
@@ -141,6 +134,10 @@ class $modify(ZcbEGLView, CCEGLView) {
         );
 
         zcblive_on_swap_buffers(width, height);
+
+        // egui_glow saves and restores the GLES state it changes. Do not call
+        // ccGLInvalidateStateCache(): on the GD Cocos fork it also calls
+        // kmGLFreeAll(), destroying Cocos' projection/model-view stacks.
         CCEGLView::swapBuffers();
     }
 };
@@ -153,23 +150,15 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
             std::vector<CCObject*> unconsumed;
             unconsumed.reserve(static_cast<size_t>(pTouches->count()));
 
-            uint8_t act = mapTouchAction(uIndex);
-            auto* dir = CCDirector::sharedDirector();
-            auto* view = CCEGLView::get();
-            auto ws = dir ? dir->getWinSize() : CCSize{1.0f, 1.0f};
-            auto fs = view ? view->getFrameSize() : ws;
-            float sx = ws.width > 0.0f ? (fs.width / ws.width) : 1.0f;
-            float sy = ws.height > 0.0f ? (fs.height / ws.height) : 1.0f;
-
             for (auto it = pTouches->begin(); it != pTouches->end(); ++it) {
                 bool consumed = false;
                 if (auto* touch = typeinfo_cast<CCTouch*>(*it)) {
                     auto loc = touch->getLocationInView();
                     consumed = zcblive_on_touch(
-                        act,
+                        static_cast<uint8_t>(uIndex),
                         static_cast<int32_t>(touch->getID()),
-                        loc.x * sx,
-                        loc.y * sy);
+                        loc.x,
+                        loc.y);
                 }
                 if (consumed) {
                     anyConsumed = true;
@@ -196,11 +185,7 @@ class $modify(ZcbTouchDispatcher, CCTouchDispatcher) {
 
 class $modify(ZcbKeyboardDispatcher, CCKeyboardDispatcher) {
     bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
-        int32_t k = static_cast<int32_t>(key);
-        if (key == KEY_Z) {
-            k = static_cast<int32_t>(KEY_One);
-        }
-        if (zcblive_on_key(k, isKeyDown, isKeyRepeat)) {
+        if (zcblive_on_key(static_cast<int32_t>(key), isKeyDown, isKeyRepeat)) {
             return true;
         }
         return CCKeyboardDispatcher::dispatchKeyboardMSG(key, isKeyDown, isKeyRepeat, timestamp);
@@ -219,41 +204,21 @@ class $modify(ZcbIMEDispatcher, CCIMEDispatcher) {
     }
 
     void dispatchDeleteBackward() {
-        if (zcblive_on_key(8, true, false)) {
+        if (zcblive_on_key(8 /* Backspace */, true, false)) {
             zcblive_on_key(8, false, false);
             return;
         }
         CCIMEDispatcher::dispatchDeleteBackward();
     }
 };
-
-class $modify(ZcbMenuLayer, MenuLayer) {
-    bool init() {
-        if (!MenuLayer::init()) return false;
-
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        auto label = CCLabelBMFont::create("ZCB", "bigFont.fnt");
-        label->setScale(0.45f);
-        auto spr = CircleButtonSprite::create(label, CircleBaseColor::Green, CircleBaseSize::Small);
-        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ZcbMenuLayer::onZcbButton));
-        auto menu = CCMenu::create();
-        menu->setPosition({winSize.width - 30.f, winSize.height - 30.f});
-        menu->addChild(btn);
-        this->addChild(menu, 100);
-
-        return true;
-    }
-
-    void onZcbButton(CCObject*) {
-        toggleZcbMenu();
-    }
-};
+// clang-format on
 
 void onUnload() {
     zcblive_uninitialize();
 }
 
 $on_mod(Loaded) {
+    // Must be set before BOT Lazy initializes Config/Env
     auto saveDir = Mod::get()->getSaveDir().string();
     zcblive_set_save_dir(saveDir.c_str());
 
@@ -268,6 +233,33 @@ $on_mod(Loaded) {
                 return ListenerResult::Stop;
             }
         }
+
+        // AndroidRichInputEvent is sent before Geode forwards the MotionEvent
+        // into Cocos. Handle the egui overlay here, so UI input does not depend
+        // on hooking CCTouchDispatcher's internal dispatch method.
+        if (auto* touch = std::get_if<AndroidTouchInput>(&input)) {
+            auto const& points = touch->points();
+            if (!points.empty()) {
+                size_t firstActualPoint = 0;
+                if (points.size() > 1) {
+                    firstActualPoint = 1;
+                }
+
+                auto action = static_cast<uint8_t>(touch->type());
+                bool consumed = false;
+                for (auto i = firstActualPoint; i < points.size(); ++i) {
+                    auto const& point = points[i];
+                    if (zcblive_on_touch(action, point.id, point.x, point.y)) {
+                        consumed = true;
+                    }
+                }
+
+                if (consumed) {
+                    return ListenerResult::Stop;
+                }
+            }
+        }
+
         return ListenerResult::Propagate;
     }).leak();
 
@@ -289,7 +281,7 @@ void handleAction(int button, bool player1, bool push, PlayLayer* playLayer) {
         push);
 }
 
-// clang-format on
+// clang-format off
 class $modify(PlayerObject) {
     void handlePushOrRelease(PlayerButton button, bool push) {
         auto playLayer = PlayLayer::get();
@@ -300,12 +292,3 @@ class $modify(PlayerObject) {
         if ((button == PlayerButton::Left || button == PlayerButton::Right) && !this->m_isPlatformer) {
             return;
         }
-
-        zcblive_set_is_in_level(true);
-        zcblive_set_playlayer_time(getTime());
-
-        bool player1 = playLayer && this == playLayer->m_player1;
-        ::handleAction(static_cast<int>(button), player1, push, playLayer);
-    }
-
-    bool pushButton(PlayerButton button) {
