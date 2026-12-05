@@ -87,10 +87,10 @@ void onImeToggle(bool open) {
 
 uint8_t cocosTouchPhaseToAndroidAction(unsigned int uIndex) {
     switch (uIndex) {
-        case 0: return 0; // CCTOUCHBEGAN -> ACTION_DOWN
-        case 1: return 2; // CCTOUCHMOVED -> ACTION_MOVE
-        case 2: return 1; // CCTOUCHENDED -> ACTION_UP
-        default: return 3; // CCTOUCHCANCELLED -> ACTION_CANCEL
+        case 0: return 0;
+        case 1: return 2;
+        case 2: return 1;
+        default: return 3;
     }
 }
 
@@ -219,8 +219,6 @@ class $modify(ZcbIMEDispatcher, CCIMEDispatcher) {
         CCIMEDispatcher::dispatchDeleteBackward();
     }
 };
-
-// Adds a touch-friendly "ZCB" button to the main menu and pause menu
 // clang-format off
 class $modify(ZcbMenuLayer, MenuLayer) {
     bool init() {
@@ -300,3 +298,116 @@ $on_mod(Loaded) {
                     return ListenerResult::Stop;
                 }
             }
+        }
+
+        return ListenerResult::Propagate;
+    }).leak();
+
+    zcblive_initialize();
+    std::atexit(onUnload);
+}
+
+inline double getTime() {
+    auto* gameLayer = GJBaseGameLayer::get();
+    return gameLayer ? gameLayer->m_currentTime : 0.0;
+}
+
+void handleAction(int button, bool player1, bool push, GJBaseGameLayer* gameLayer) {
+    bool twoPlayer = gameLayer && gameLayer->m_levelSettings &&
+                     gameLayer->m_levelSettings->m_twoPlayerMode;
+    zcblive_on_action(
+        static_cast<uint8_t>(button),
+        !player1 && gameLayer && (twoPlayer || zcblive_do_force_player2_sounds()),
+        push);
+}
+
+// clang-format off
+class $modify(ZcbBaseGameLayer, GJBaseGameLayer) {
+    void pushButton(int button, bool player1) {
+        if (!zcblive_do_use_alternate_hook()) {
+            zcblive_set_is_in_level(true);
+            zcblive_set_playlayer_time(this->m_currentTime);
+            handleAction(button, player1, true, this);
+        }
+        GJBaseGameLayer::pushButton(button, player1);
+    }
+
+    void releaseButton(int button, bool player1) {
+        if (!zcblive_do_use_alternate_hook()) {
+            zcblive_set_is_in_level(true);
+            zcblive_set_playlayer_time(this->m_currentTime);
+            handleAction(button, player1, false, this);
+        }
+        GJBaseGameLayer::releaseButton(button, player1);
+    }
+
+    void update(float dt) {
+        zcblive_set_is_in_level(true);
+        zcblive_set_playlayer_time(this->m_currentTime);
+        zcblive_on_update(dt);
+        GJBaseGameLayer::update(dt);
+    }
+};
+
+class $modify(ZcbPlayLayer, PlayLayer) {
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+        zcblive_on_init(this);
+        return true;
+    }
+
+    void resetLevel() {
+        zcblive_on_reset();
+        PlayLayer::resetLevel();
+    }
+
+    void onQuit() {
+        zcblive_on_quit();
+        PlayLayer::onQuit();
+    }
+};
+
+class $modify(ZcbLevelEditorLayer, LevelEditorLayer) {
+    void onPlaytest() {
+        zcblive_on_reset();
+        LevelEditorLayer::onPlaytest();
+    }
+
+    void onStopPlaytest() {
+        zcblive_on_quit();
+        LevelEditorLayer::onStopPlaytest();
+    }
+};
+
+class $modify(ZcbPlayerObject, PlayerObject) {
+    void pushButton(PlayerButton button) {
+        if (zcblive_do_use_alternate_hook()) {
+            auto* gl = GJBaseGameLayer::get();
+            bool isPlayer1 = !gl || this == gl->m_player1;
+            zcblive_set_is_in_level(gl != nullptr);
+            zcblive_set_playlayer_time(getTime());
+            handleAction(static_cast<int>(button), isPlayer1, true, gl);
+        }
+        PlayerObject::pushButton(button);
+    }
+
+    void releaseButton(PlayerButton button) {
+        if (zcblive_do_use_alternate_hook()) {
+            auto* gl = GJBaseGameLayer::get();
+            bool isPlayer1 = !gl || this == gl->m_player1;
+            zcblive_set_is_in_level(gl != nullptr);
+            zcblive_set_playlayer_time(getTime());
+            handleAction(static_cast<int>(button), isPlayer1, false, gl);
+        }
+        PlayerObject::releaseButton(button);
+    }
+
+    void playerDestroyed(bool noEffects) {
+        auto* gl = GJBaseGameLayer::get();
+        if (gl && (this == gl->m_player1 || this == gl->m_player2)) {
+            zcblive_on_death();
+        }
+        PlayerObject::playerDestroyed(noEffects);
+    }
+};
+// clang-format on
