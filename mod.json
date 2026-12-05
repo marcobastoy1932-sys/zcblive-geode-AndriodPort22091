@@ -1,16 +1,16 @@
 {
-  "geode": "5.11.2",
+  "geode": "6.1.0",
   "gd": {
-    "android": "2.2081"
+    "android": "2.2091"
   },
-  "version": "v1.2.1",
-  "id": "zeozeozeo.zcblive",
+  "version": "v1.2.2",
+  "id": "zeopinton.zcblive",
   "name": "ZCB Live",
-  "developer": "zeozeozeo",
-  "description": "A next-generation Geometry Dash clickbot",
+  "developer": "Pinton",
+  "description": "A next-generation Geometry Dash clickbot now ported on android 2.2091",
   "issues": {
-    "info": "Report any bugs/suggestions in the Discord server.",
-    "url": "https://discord.gg/BRVVVzxESu"
+    "info": "Report any bugs/suggestions in the Discord server?",
+    "url": "https://actually-i-dont-have-a-server.com"
   },
   "tags": ["music", "utility", "cheat"]
 }
