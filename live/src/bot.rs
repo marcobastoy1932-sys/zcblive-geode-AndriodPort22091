@@ -15,6 +15,7 @@ use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::VecDeque,
     ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::{
@@ -318,7 +319,7 @@ impl Default for Config {
             force_player2_sounds: false,
             play_noise_when_disabled: false,
             ignored_click_types: IgnoredClickTypes::default(),
-            use_ingame_time: false,
+            use_ingame_time: true,
             ui_scale: 1.0,
             toast_visibility: ToastVisibility::default(),
         }
@@ -426,6 +427,7 @@ pub struct Bot {
     pub system: FmodSystem,
     pub click_channel_group: *mut FMOD_CHANNELGROUP,
     pub active_fmod_channels: Vec<*mut FMOD_CHANNEL>,
+    pub recent_click_times: VecDeque<f64>,
     pub env: Env,
     pub toasts: Arc<Mutex<Toasts>>,
     pub fmod_noise_sound: *mut FMOD_CHANNEL,
@@ -463,6 +465,7 @@ impl Default for Bot {
             system: FmodSystem::new(std::ptr::null_mut()),
             click_channel_group: std::ptr::null_mut(),
             active_fmod_channels: vec![],
+            recent_click_times: VecDeque::with_capacity(64),
             env: Env::load(),
             toasts: Arc::new(Mutex::new(Toasts::new())),
             fmod_noise_sound: std::ptr::null_mut(),
@@ -702,17 +705,24 @@ impl Bot {
         }
     }
 
-    fn get_pitch(&self) -> f64 {
-        if self.conf.pitch_enabled {
+        fn get_pitch(&self, cps: f64) -> f64 {
+        let base = if self.conf.pitch_enabled {
             utils::f64_range(self.conf.pitch.from..=self.conf.pitch.to)
         } else {
             1.0
-        }
+        };
+        let cps_boost = if cps > 15.0 {
+            let t = ((cps - 15.0) / 120.0).clamp(0.0, 1.0);
+            1.0 + t * t * 1.4
+        } else {
+            1.0
+        };
+        base * cps_boost
     }
 
     pub fn on_init(&mut self, _playlayer: usize) {
-
         self.prev_times = ClickTimes::default();
+        self.recent_click_times.clear();
         self.prev_pitch = 0.0;
         self.prev_volume = self.conf.volume_settings.global_volume;
         self.prev_spam_offset = 0.0;
@@ -723,17 +733,8 @@ impl Bot {
 
     pub fn on_reset(&mut self) {
         self.level_start = Instant::now();
-        //for dir in [
-        //    &mut self.prev_times.jump,
-        //    &mut self.prev_times.left,
-        //    &mut self.prev_times.right,
-        //] {
-        //    for t in dir {
-        //        t.time = 0.0;
-        //        t.typ = ClickType::None;
-        //    }
-        //}
         self.prev_times = ClickTimes::default();
+        self.recent_click_times.clear();
         self.dead_timer = f32::NAN;
     }
 
@@ -743,45 +744,9 @@ impl Bot {
         self.dead_timer = f32::NAN;
     }
 
-    pub unsafe fn on_death(&mut self) {
-        // nop for now
-        /*
-        let mut release_delay = self.conf.death_release_delay;
-        let offset = self.conf.death_release_delay_offset;
+    pub unsafe fn on_death(&mut self) {}
 
-        // release all buttons that are still pressed (or do that in the future)
-        if release_delay == 0.0 && offset == 0.0 {
-            self.release_buttons();
-        } else {
-            if offset != 0.0 {
-                if self.conf.death_release_delay_neg {
-                    release_delay += utils::f64_range(-offset..=offset);
-                } else {
-                    release_delay += utils::f64_range(0.0..=offset);
-                }
-            }
-            if release_delay <= 0.0 {
-                self.release_buttons();
-                return;
-            }
-            self.dead_timer_limit = release_delay as f32;
-            self.dead_timer = 0.0;
-        }
-        */
-    }
-
-    pub unsafe fn on_update(&mut self, _dt: f32) {
-        // nop for now
-        /*
-        if !self.dead_timer.is_nan() {
-            self.dead_timer += dt;
-            if self.dead_timer >= self.dead_timer_limit {
-                self.dead_timer = f32::NAN;
-                self.release_buttons();
-            }
-        }
-        */
-    }
+    pub unsafe fn on_update(&mut self, _dt: f32) {}
 
     pub unsafe fn on_action(&mut self, button: Button, player2: bool, push: bool) {
         if self.clickpack.num_sounds == 0 || !self.is_in_level || !self.conf.enabled {
@@ -805,18 +770,36 @@ impl Bot {
             return;
         }
         let dt = (now - prev_time.time).abs();
+
+        if push {
+            if let Some(&last) = self.recent_click_times.back() {
+                if now < last {
+                    self.recent_click_times.clear();
+                }
+            }
+            self.recent_click_times.push_back(now);
+            while let Some(&front) = self.recent_click_times.front() {
+                if now - front > 0.25 {
+                    self.recent_click_times.pop_front();
+                } else {
+                    break;
+                }
+            }
+        }
+        let instant_cps = if push && dt > 1e-5 { 1.0 / dt } else { 0.0 };
+        let window_cps = (self.recent_click_times.len() as f64) / 0.25;
+        let cps = window_cps.max(instant_cps.min(300.0));
+
         let click_type = ClickType::from_time(push, dt, &self.conf.timings);
         if self.conf.ignored_click_types.is_ignored(click_type) {
             return;
         }
 
-        // get click
         let click = self
             .clickpack
             .get_random_click(click_type, player2, button);
-        let pitch = self.get_pitch() * self.conf.click_speedhack;
+        let pitch = self.get_pitch(cps) * self.conf.click_speedhack;
 
-        // compute & change volume
         {
             let vol = &self.conf.volume_settings;
             let mut volume = 1.0;
@@ -824,7 +807,6 @@ impl Bot {
                 volume += utils::f64_range(-vol.volume_var..=vol.volume_var);
             }
 
-            // calculate spam volume change
             if (push || vol.change_releases_volume) && dt < vol.spam_time && vol.enabled {
                 let offset = (vol.spam_time - dt) * vol.spam_vol_offset_factor;
                 self.prev_spam_offset = offset;
@@ -833,29 +815,43 @@ impl Bot {
                 self.prev_spam_offset = 0.0;
             }
 
+            if cps > 25.0 {
+                let atten = (1.0 - ((cps - 25.0) / 250.0).clamp(0.0, 0.45)).max(0.55);
+                volume *= atten;
+            }
+
             if button.is_platformer() {
                 volume *= vol.platformer_volume_factor;
             }
 
-            // multiply by global volume after all of the changes
             volume *= vol.global_volume;
             self.prev_volume = volume.max(0.0);
         }
 
-        // stop all playing click sounds (cut_sounds behavior)
         if self.conf.cut_sounds && (!click_type.is_release() || self.conf.cut_by_releases) {
-            if !self.click_channel_group.is_null() {
-                let _ = FMOD_ChannelGroup_Stop(self.click_channel_group);
-            } else {
-                for ch in self.active_fmod_channels.drain(..) {
-                    if !ch.is_null() && ch != self.fmod_noise_sound {
-                        let _ = FMOD_Channel_Stop(ch);
-                    }
+            for ch in self.active_fmod_channels.drain(..) {
+                if !ch.is_null() && ch != self.fmod_noise_sound {
+                    let _ = FMOD_Channel_Stop(ch);
                 }
             }
         }
 
         if !self.system.is_null() && !click.fmod_sound.is_null() {
+            const MAX_CLICK_CHANNELS: usize = 6;
+            self.active_fmod_channels.retain(|&ch| {
+                if ch.is_null() {
+                    return false;
+                }
+                let mut playing: FMOD_BOOL = 0;
+                FMOD_Channel_IsPlaying(ch, &mut playing) == FMOD_OK && playing != 0
+            });
+            while self.active_fmod_channels.len() >= MAX_CLICK_CHANNELS {
+                let oldest = self.active_fmod_channels.remove(0);
+                if !oldest.is_null() && oldest != self.fmod_noise_sound {
+                    let _ = FMOD_Channel_Stop(oldest);
+                }
+            }
+
             let mut channel: *mut FMOD_CHANNEL = std::ptr::null_mut();
             if FMOD_System_PlaySound(
                 *self.system,
@@ -869,13 +865,7 @@ impl Bot {
                 let _ = FMOD_Channel_SetPitch(channel, pitch as f32);
                 let _ = FMOD_Channel_SetVolume(channel, self.prev_volume as f32);
                 let _ = FMOD_Channel_SetPaused(channel, 0);
-                let _ = FMOD_System_Update(*self.system);
-                if self.click_channel_group.is_null() && self.conf.cut_sounds {
-                    if self.active_fmod_channels.len() > 32 {
-                        self.active_fmod_channels.remove(0);
-                    }
-                    self.active_fmod_channels.push(channel);
-                }
+                self.active_fmod_channels.push(channel);
             }
         }
 
