@@ -428,7 +428,6 @@ pub struct Bot {
     pub click_channel_group: *mut FMOD_CHANNELGROUP,
     pub active_fmod_channels: Vec<*mut FMOD_CHANNEL>,
     pub recent_click_times: VecDeque<f64>,
-    pub spam_pitch_boost: f64,
     pub env: Env,
     pub toasts: Arc<Mutex<Toasts>>,
     pub fmod_noise_sound: *mut FMOD_CHANNEL,
@@ -467,7 +466,6 @@ impl Default for Bot {
             click_channel_group: std::ptr::null_mut(),
             active_fmod_channels: vec![],
             recent_click_times: VecDeque::with_capacity(64),
-            spam_pitch_boost: 0.0,
             env: Env::load(),
             toasts: Arc::new(Mutex::new(Toasts::new())),
             fmod_noise_sound: std::ptr::null_mut(),
@@ -707,19 +705,24 @@ impl Bot {
         }
     }
 
-        fn get_pitch(&self) -> f64 {
+        fn get_pitch(&self, cps: f64) -> f64 {
         let base = if self.conf.pitch_enabled {
             utils::f64_range(self.conf.pitch.from..=self.conf.pitch.to)
         } else {
             1.0
         };
-        base * (1.0 + self.spam_pitch_boost)
+        // Subtle natural tightening at extreme CPS (max +10%), never nightcore
+        let subtle_boost = if cps > 40.0 {
+            1.0 + ((cps - 40.0) / 500.0).clamp(0.0, 0.10)
+        } else {
+            1.0
+        };
+        base * subtle_boost
     }
 
     pub fn on_init(&mut self, _playlayer: usize) {
         self.prev_times = ClickTimes::default();
         self.recent_click_times.clear();
-        self.spam_pitch_boost = 0.0;
         self.prev_pitch = 0.0;
         self.prev_volume = self.conf.volume_settings.global_volume;
         self.prev_spam_offset = 0.0;
@@ -732,7 +735,6 @@ impl Bot {
         self.level_start = Instant::now();
         self.prev_times = ClickTimes::default();
         self.recent_click_times.clear();
-        self.spam_pitch_boost = 0.0;
         self.dead_timer = f32::NAN;
     }
 
@@ -769,17 +771,25 @@ impl Bot {
         }
         let dt = (now - prev_time.time).abs();
 
-        // Smoothly climb pitch during sustained rapid spam and decay back down on normal clicks
         if push {
-            if dt > 0.065 {
-                self.spam_pitch_boost = (self.spam_pitch_boost - (dt - 0.065) * 6.0).max(0.0);
-            } else {
-                let speed = ((0.065 - dt) / 0.065).clamp(0.0, 1.0);
-                self.spam_pitch_boost = (self.spam_pitch_boost + 0.04 * (0.4 + speed)).min(1.85);
+            if let Some(&last) = self.recent_click_times.back() {
+                if now < last {
+                    self.recent_click_times.clear();
+                }
+            }
+            self.recent_click_times.push_back(now);
+            while let Some(&front) = self.recent_click_times.front() {
+                if now - front > 0.15 {
+                    self.recent_click_times.pop_front();
+                } else {
+                    break;
+                }
             }
         }
+        let instant_cps = if push && dt > 1e-5 { 1.0 / dt } else { 0.0 };
+        let window_cps = (self.recent_click_times.len() as f64) / 0.15;
+        let cps = window_cps.max(instant_cps.min(1000.0));
 
-        // If Regular and Soft timings are set to 0, force loud regular Click/Release even when dt == 0
         let click_type = if self.conf.timings.regular <= 0.0 && self.conf.timings.soft <= 0.0 {
             if push {
                 ClickType::Click
@@ -796,9 +806,8 @@ impl Bot {
         let click = self
             .clickpack
             .get_random_click(click_type, player2, button);
-        let pitch = self.get_pitch() * self.conf.click_speedhack;
+        let pitch = self.get_pitch(cps) * self.conf.click_speedhack;
 
-        // Compute volume without crushing spam loudness
         {
             let vol = &self.conf.volume_settings;
             let mut volume = 1.0;
@@ -812,6 +821,12 @@ impl Bot {
                 volume -= offset.min(vol.max_spam_vol_offset);
             } else {
                 self.prev_spam_offset = 0.0;
+            }
+
+            // Gentle headroom scaling only when 18 voices overlap during 100+ CPS bursts
+            if cps > 60.0 {
+                let headroom = (1.0 - ((cps - 60.0) / 800.0).clamp(0.0, 0.35)).max(0.65);
+                volume *= headroom;
             }
 
             if button.is_platformer() {
@@ -831,7 +846,9 @@ impl Bot {
         }
 
         if !self.system.is_null() && !click.fmod_sound.is_null() {
-            const MAX_CLICK_CHANNELS: usize = 6;
+            // 18 voices lets ultra-fast spam overlap into a smooth high-frequency tone
+            // while still leaving plenty of FMOD channels for GD's background music
+            const MAX_CLICK_CHANNELS: usize = 18;
             self.active_fmod_channels.retain(|&ch| {
                 if ch.is_null() {
                     return false;
