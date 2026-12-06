@@ -706,18 +706,17 @@ impl Bot {
     }
 
         fn get_pitch(&self, cps: f64) -> f64 {
-        let base = if self.conf.pitch_enabled {
+        let base = if self.conf.pitch_enabled && cps <= 30.0 {
             utils::f64_range(self.conf.pitch.from..=self.conf.pitch.to)
         } else {
             1.0
         };
-        // Subtle natural tightening at extreme CPS (max +10%), never nightcore
-        let subtle_boost = if cps > 40.0 {
-            1.0 + ((cps - 40.0) / 500.0).clamp(0.0, 0.10)
+        let formant_sweep = if cps > 30.0 {
+            1.0 + ((cps - 30.0) / 220.0).clamp(0.0, 0.65)
         } else {
             1.0
         };
-        base * subtle_boost
+        base * formant_sweep
     }
 
     pub fn on_init(&mut self, _playlayer: usize) {
@@ -848,7 +847,7 @@ impl Bot {
         if !self.system.is_null() && !click.fmod_sound.is_null() {
             // 18 voices lets ultra-fast spam overlap into a smooth high-frequency tone
             // while still leaving plenty of FMOD channels for GD's background music
-            const MAX_CLICK_CHANNELS: usize = 18;
+            let max_channels: usize = if cps > 30.0 { 1 } else { 12 };
             self.active_fmod_channels.retain(|&ch| {
                 if ch.is_null() {
                     return false;
@@ -856,7 +855,7 @@ impl Bot {
                 let mut playing: FMOD_BOOL = 0;
                 FMOD_Channel_IsPlaying(ch, &mut playing) == FMOD_OK && playing != 0
             });
-            while self.active_fmod_channels.len() >= MAX_CLICK_CHANNELS {
+            while self.active_fmod_channels.len() >= max_channels {
                 let oldest = self.active_fmod_channels.remove(0);
                 if !oldest.is_null() && oldest != self.fmod_noise_sound {
                     let _ = FMOD_Channel_Stop(oldest);
