@@ -330,7 +330,7 @@ class $modify(ZcbBaseGameLayer, GJBaseGameLayer) {
         if (!zcblive_do_use_alternate_hook()) {
             zcblive_set_is_in_level(PlayLayer::get() != nullptr);
             zcblive_set_playlayer_time(getTime());
-            handleAction(button, player1, push, PlayLayer::get());
+            ::handleAction(button, player1, push, PlayLayer::get());
         }
         GJBaseGameLayer::handleButton(push, button, player1);
     }
