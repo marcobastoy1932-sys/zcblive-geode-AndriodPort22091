@@ -102,29 +102,17 @@ pub enum ClickType {
 }
 
 impl ClickType {
-    pub fn from_time(push: bool, time: f64, timings: &Timings) -> Self {
+        pub fn from_time(push: bool, time: f64, timings: &Timings) -> Self {
         if time > timings.hard {
             if push {
                 Self::HardClick
             } else {
                 Self::HardRelease
             }
-        } else if time > timings.regular {
-            if push {
-                Self::Click
-            } else {
-                Self::Release
-            }
-        } else if time > timings.soft {
-            if push {
-                Self::SoftClick
-            } else {
-                Self::SoftRelease
-            }
         } else if push {
-            Self::MicroClick
+            Self::Click
         } else {
-            Self::MicroRelease
+            Self::Release
         }
     }
 
