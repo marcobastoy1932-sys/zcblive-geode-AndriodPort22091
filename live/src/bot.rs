@@ -428,6 +428,7 @@ pub struct Bot {
     pub click_channel_group: *mut FMOD_CHANNELGROUP,
     pub active_fmod_channels: Vec<*mut FMOD_CHANNEL>,
     pub recent_click_times: VecDeque<f64>,
+    pub spam_pitch_boost: f64,
     pub env: Env,
     pub toasts: Arc<Mutex<Toasts>>,
     pub fmod_noise_sound: *mut FMOD_CHANNEL,
@@ -466,6 +467,7 @@ impl Default for Bot {
             click_channel_group: std::ptr::null_mut(),
             active_fmod_channels: vec![],
             recent_click_times: VecDeque::with_capacity(64),
+            spam_pitch_boost: 0.0,
             env: Env::load(),
             toasts: Arc::new(Mutex::new(Toasts::new())),
             fmod_noise_sound: std::ptr::null_mut(),
@@ -705,24 +707,19 @@ impl Bot {
         }
     }
 
-        fn get_pitch(&self, cps: f64) -> f64 {
+        fn get_pitch(&self) -> f64 {
         let base = if self.conf.pitch_enabled {
             utils::f64_range(self.conf.pitch.from..=self.conf.pitch.to)
         } else {
             1.0
         };
-        let cps_boost = if cps > 15.0 {
-            let t = ((cps - 15.0) / 120.0).clamp(0.0, 1.0);
-            1.0 + t * t * 1.4
-        } else {
-            1.0
-        };
-        base * cps_boost
+        base * (1.0 + self.spam_pitch_boost)
     }
 
     pub fn on_init(&mut self, _playlayer: usize) {
         self.prev_times = ClickTimes::default();
         self.recent_click_times.clear();
+        self.spam_pitch_boost = 0.0;
         self.prev_pitch = 0.0;
         self.prev_volume = self.conf.volume_settings.global_volume;
         self.prev_spam_offset = 0.0;
@@ -735,6 +732,7 @@ impl Bot {
         self.level_start = Instant::now();
         self.prev_times = ClickTimes::default();
         self.recent_click_times.clear();
+        self.spam_pitch_boost = 0.0;
         self.dead_timer = f32::NAN;
     }
 
@@ -771,26 +769,26 @@ impl Bot {
         }
         let dt = (now - prev_time.time).abs();
 
+        // Smoothly climb pitch during sustained rapid spam and decay back down on normal clicks
         if push {
-            if let Some(&last) = self.recent_click_times.back() {
-                if now < last {
-                    self.recent_click_times.clear();
-                }
-            }
-            self.recent_click_times.push_back(now);
-            while let Some(&front) = self.recent_click_times.front() {
-                if now - front > 0.25 {
-                    self.recent_click_times.pop_front();
-                } else {
-                    break;
-                }
+            if dt > 0.065 {
+                self.spam_pitch_boost = (self.spam_pitch_boost - (dt - 0.065) * 6.0).max(0.0);
+            } else {
+                let speed = ((0.065 - dt) / 0.065).clamp(0.0, 1.0);
+                self.spam_pitch_boost = (self.spam_pitch_boost + 0.04 * (0.4 + speed)).min(1.85);
             }
         }
-        let instant_cps = if push && dt > 1e-5 { 1.0 / dt } else { 0.0 };
-        let window_cps = (self.recent_click_times.len() as f64) / 0.25;
-        let cps = window_cps.max(instant_cps.min(300.0));
 
-        let click_type = ClickType::from_time(push, dt, &self.conf.timings);
+        // If Regular and Soft timings are set to 0, force loud regular Click/Release even when dt == 0
+        let click_type = if self.conf.timings.regular <= 0.0 && self.conf.timings.soft <= 0.0 {
+            if push {
+                ClickType::Click
+            } else {
+                ClickType::Release
+            }
+        } else {
+            ClickType::from_time(push, dt, &self.conf.timings)
+        };
         if self.conf.ignored_click_types.is_ignored(click_type) {
             return;
         }
@@ -798,8 +796,9 @@ impl Bot {
         let click = self
             .clickpack
             .get_random_click(click_type, player2, button);
-        let pitch = self.get_pitch(cps) * self.conf.click_speedhack;
+        let pitch = self.get_pitch() * self.conf.click_speedhack;
 
+        // Compute volume without crushing spam loudness
         {
             let vol = &self.conf.volume_settings;
             let mut volume = 1.0;
@@ -813,11 +812,6 @@ impl Bot {
                 volume -= offset.min(vol.max_spam_vol_offset);
             } else {
                 self.prev_spam_offset = 0.0;
-            }
-
-            if cps > 25.0 {
-                let atten = (1.0 - ((cps - 25.0) / 250.0).clamp(0.0, 0.45)).max(0.55);
-                volume *= atten;
             }
 
             if button.is_platformer() {
